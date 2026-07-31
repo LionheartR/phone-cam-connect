@@ -214,6 +214,20 @@ function Viewer() {
     return () => window.clearInterval(interval);
   }, [phase]);
 
+  // Surface blocked-network situations instead of spinning on "connecting".
+  useEffect(() => {
+    if (phase !== "connecting") return;
+    const timeout = window.setTimeout(() => {
+      if (pcRef.current?.connectionState !== "connected") {
+        setError(
+          "The phone was found, but a direct video connection couldn't be established. Some networks block peer-to-peer video — try both devices on the same Wi-Fi.",
+        );
+        setPhase("error");
+      }
+    }, 25000);
+    return () => window.clearTimeout(timeout);
+  }, [phase]);
+
   useEffect(() => {
     if (!recording) return;
     const interval = window.setInterval(() => setRecordSeconds((s) => s + 1), 1000);

@@ -169,7 +169,15 @@ function PhoneCamera() {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       send({ type: "offer", sdp: offer });
-      setPhase("streaming");
+
+      // If ICE never completes (blocked network), say so instead of spinning forever.
+      window.setTimeout(() => {
+        if (pcRef.current === pc && pc.connectionState !== "connected") {
+          setError(
+            "Still trying to reach your computer. Some networks block direct device-to-device video — putting both devices on the same Wi-Fi usually fixes it.",
+          );
+        }
+      }, 20000);
 
       const wakeLock = navigator as Navigator & {
         wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> };
@@ -291,7 +299,7 @@ function PhoneCamera() {
             }`}
           >
             <span className="size-1.5 rounded-full bg-current" />
-            {isLive ? "streaming" : phase === "starting" ? "starting" : "idle"}
+            {isLive ? "streaming" : phase === "starting" ? "connecting" : "idle"}
           </span>
         </header>
 
@@ -381,7 +389,7 @@ function PhoneCamera() {
             </BigToggle>
           </div>
 
-          {isLive ? (
+          {isLive || phase === "starting" ? (
             <button
               onClick={stopStreaming}
               className="flex w-full items-center justify-center gap-2 rounded-md bg-destructive px-4 py-4 text-base font-semibold text-destructive-foreground"

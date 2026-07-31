@@ -399,7 +399,7 @@ function PhoneCamera() {
           ) : (
             <button
               onClick={() => void startStreaming()}
-              disabled={phase === "starting"}
+              type="button"
               className="flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-4 text-base font-semibold text-primary-foreground disabled:opacity-50"
             >
               {phase === "stopped" ? <RefreshCcw className="size-5" /> : <Camera className="size-5" />}

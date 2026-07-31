@@ -64,6 +64,7 @@ function PhoneCamera() {
   const sendRef = useRef<((event: SignalEvent) => void) | null>(null);
   const videoSenderRef = useRef<RTCRtpSender | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const channelRef = useRef<ReturnType<typeof createSignalChannel>["channel"] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -157,9 +158,10 @@ function PhoneCamera() {
         }
       };
 
-      const { send, ready } = createSignalChannel(sessionId, (event) => {
+      const { channel, send, ready } = createSignalChannel(sessionId, (event) => {
         void handle(event);
       });
+      channelRef.current = channel;
       sendRef.current = send;
       await ready;
 
@@ -227,7 +229,7 @@ function PhoneCamera() {
     return () => {
       streamRef.current?.getTracks().forEach((track) => track.stop());
       pcRef.current?.close();
-      void supabase.removeChannel(supabase.channel(`camera:${sessionId}`));
+      if (channelRef.current) void supabase.removeChannel(channelRef.current);
     };
   }, [sessionId]);
 

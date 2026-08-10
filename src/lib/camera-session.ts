@@ -53,15 +53,18 @@ export async function createCameraSession(): Promise<CameraSession> {
 
 
 export async function getCameraSession(id: string): Promise<CameraSession | null> {
-  const { data, error } = await supabase
-    .from("camera_sessions")
-    .select("id, code, status, expires_at")
-    .eq("id", id)
-    .maybeSingle();
+  return withRetry(async () => {
+    const { data, error } = await supabase
+      .from("camera_sessions")
+      .select("id, code, status, expires_at")
+      .eq("id", id)
+      .maybeSingle();
 
-  if (error) throw new Error(error.message);
-  return (data as CameraSession | null) ?? null;
+    if (error) throw new Error(error.message);
+    return (data as CameraSession | null) ?? null;
+  });
 }
+
 
 export async function setSessionStatus(id: string, status: string): Promise<void> {
   await supabase.from("camera_sessions").update({ status }).eq("id", id);

@@ -64,7 +64,8 @@ function PhoneCamera() {
   const sendRef = useRef<((event: SignalEvent) => void) | null>(null);
   const videoSenderRef = useRef<RTCRtpSender | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
-  const channelRef = useRef<ReturnType<typeof createSignalChannel>["channel"] | null>(null);
+  const closeChannelRef = useRef<(() => void) | null>(null);
+  const restartingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -149,6 +150,23 @@ function PhoneCamera() {
           if (pc.signalingState === "have-local-offer") await pc.setRemoteDescription(event.sdp);
           return;
         }
+
+        if (event.type === "restart") {
+          // The viewer lost the media path — renegotiate with an ICE restart.
+          if (restartingRef.current || pc.signalingState === "closed") return;
+          restartingRef.current = true;
+          try {
+            const restartOffer = await pc.createOffer({ iceRestart: true });
+            await pc.setLocalDescription(restartOffer);
+            sendRef.current?.({ type: "offer", sdp: restartOffer });
+          } catch {
+            /* the next restart request will try again */
+          } finally {
+            restartingRef.current = false;
+          }
+          return;
+        }
+        if (event.type === "answer") return;
         if (event.type === "ice") {
           try {
             await pc.addIceCandidate(event.candidate);
@@ -158,10 +176,10 @@ function PhoneCamera() {
         }
       };
 
-      const { channel, send, ready } = createSignalChannel(sessionId, (event) => {
+      const { send, ready, close } = createSignalChannel(sessionId, (event) => {
         void handle(event);
       });
-      channelRef.current = channel;
+      closeChannelRef.current = close;
       sendRef.current = send;
       await ready;
 
@@ -237,7 +255,7 @@ function PhoneCamera() {
     return () => {
       streamRef.current?.getTracks().forEach((track) => track.stop());
       pcRef.current?.close();
-      if (channelRef.current) void supabase.removeChannel(channelRef.current);
+      closeChannelRef.current?.();
     };
   }, [sessionId]);
 

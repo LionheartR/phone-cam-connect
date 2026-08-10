@@ -18,7 +18,12 @@ import {
 
 import { QrCode } from "@/components/qr-code";
 import { createCameraSession, setSessionStatus, type CameraSession } from "@/lib/camera-session";
-import { createSignalChannel, ICE_SERVERS, type SignalEvent } from "@/lib/signaling";
+import {
+  createSignalChannel,
+  ICE_SERVERS,
+  type SignalEvent,
+  type SignalStatus,
+} from "@/lib/signaling";
 import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/")({
@@ -40,7 +45,9 @@ export const Route = createFileRoute("/")({
   component: Viewer,
 });
 
-type Phase = "starting" | "waiting" | "connecting" | "live" | "error";
+type Phase = "starting" | "waiting" | "connecting" | "reconnecting" | "live" | "error";
+
+const MAX_ICE_RESTARTS = 4;
 
 type Shot = { id: string; url: string; at: string };
 
@@ -75,6 +82,9 @@ function Viewer() {
   const sendRef = useRef<((event: SignalEvent) => void) | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const [joinUrl, setJoinUrl] = useState("");
+  const [linkStatus, setLinkStatus] = useState<SignalStatus>("connecting");
+  const restartAttemptsRef = useRef(0);
+  const restartTimerRef = useRef<number | undefined>(undefined);
 
   const closePeer = useCallback(() => {
     pcRef.current?.close();

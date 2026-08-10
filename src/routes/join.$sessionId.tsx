@@ -73,9 +73,15 @@ function PhoneCamera() {
         const found = await getCameraSession(sessionId);
         if (cancelled) return;
         setPhase(found ? "ready" : "expired");
-      } catch {
+      } catch (lookupError) {
         if (cancelled) return;
-        setPhase("expired");
+        // A network failure is not the same as an expired link.
+        setError(
+          lookupError instanceof Error
+            ? lookupError.message
+            : "Couldn't reach the pairing service.",
+        );
+        setPhase("error");
       }
     })();
     return () => {

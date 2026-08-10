@@ -13,7 +13,6 @@ import {
 
 import { getCameraSession, setSessionStatus } from "@/lib/camera-session";
 import { createSignalChannel, ICE_SERVERS, type SignalEvent } from "@/lib/signaling";
-import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/join/$sessionId")({
   head: () => ({
@@ -136,6 +135,22 @@ function PhoneCamera() {
         if (pc.connectionState === "connected") {
           setPhase("streaming");
           void setSessionStatus(sessionId, "connected");
+        }
+        if (pc.connectionState === "disconnected") {
+          // Try to heal the link before surfacing an error.
+          void (async () => {
+            if (restartingRef.current) return;
+            restartingRef.current = true;
+            try {
+              const offer = await pc.createOffer({ iceRestart: true });
+              await pc.setLocalDescription(offer);
+              sendRef.current?.({ type: "offer", sdp: offer });
+            } catch {
+              /* ignore */
+            } finally {
+              restartingRef.current = false;
+            }
+          })();
         }
         if (pc.connectionState === "failed") {
           setError(

@@ -24,7 +24,6 @@ import {
   type SignalEvent,
   type SignalStatus,
 } from "@/lib/signaling";
-import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -432,9 +431,15 @@ function Viewer() {
                           {copied ? "link copied" : "copy join link"}
                         </button>
                       </div>
-                      {phase === "connecting" && (
+                      {(phase === "connecting" || phase === "reconnecting") && (
                         <p className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-primary">
-                          <Loader2 className="size-3.5 animate-spin" /> handshaking
+                          <Loader2 className="size-3.5 animate-spin" />
+                          {phase === "reconnecting" ? "reconnecting" : "handshaking"}
+                        </p>
+                      )}
+                      {linkStatus === "retrying" && (
+                        <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+                          pairing link retrying…
                         </p>
                       )}
                     </>
@@ -572,6 +577,7 @@ function StatusPill({ phase }: { phase: Phase }) {
     starting: { label: "starting", className: "bg-muted text-muted-foreground" },
     waiting: { label: "waiting for phone", className: "bg-muted text-muted-foreground" },
     connecting: { label: "connecting", className: "bg-primary/20 text-primary" },
+    reconnecting: { label: "reconnecting", className: "bg-primary/20 text-primary" },
     live: { label: "live", className: "bg-primary text-primary-foreground" },
     error: { label: "error", className: "bg-destructive text-destructive-foreground" },
   };

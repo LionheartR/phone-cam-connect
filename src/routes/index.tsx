@@ -395,7 +395,13 @@ function Viewer() {
             style={mirrored ? { transform: "scaleX(-1)" } : undefined}
           />
 
-          {phase !== "live" && (
+          {phase === "reconnecting" && (
+            <div className="absolute inset-x-0 top-0 flex items-center justify-center gap-2 bg-primary/15 py-1.5 font-mono text-[11px] uppercase tracking-[0.16em] text-primary">
+              <Loader2 className="size-3 animate-spin" /> reconnecting…
+            </div>
+          )}
+
+          {phase !== "live" && phase !== "reconnecting" && (
             <div className="absolute inset-0 grid place-items-center bg-background/95 p-6">
               {phase === "error" ? (
                 <div className="max-w-md text-center">
@@ -459,7 +465,7 @@ function Viewer() {
             </div>
           )}
 
-          {phase === "live" && (
+          {(phase === "live" || phase === "reconnecting") && (
             <div className="absolute right-4 top-4 rounded-md bg-black/60 px-2.5 py-1 font-mono text-[11px] text-white/80">
               {readout.width}×{readout.height} · {readout.fps} fps · {readout.rtt} ms
             </div>

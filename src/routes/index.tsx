@@ -437,12 +437,12 @@ function Viewer() {
                           {copied ? "link copied" : "copy join link"}
                         </button>
                       </div>
-                      {(phase === "connecting" || phase === "reconnecting") && (
+                      {phase === "connecting" && (
                         <p className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-primary">
-                          <Loader2 className="size-3.5 animate-spin" />
-                          {phase === "reconnecting" ? "reconnecting" : "handshaking"}
+                          <Loader2 className="size-3.5 animate-spin" /> handshaking
                         </p>
                       )}
+
                       {linkStatus === "retrying" && (
                         <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
                           pairing link retrying…

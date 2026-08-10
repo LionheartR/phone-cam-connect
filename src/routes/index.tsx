@@ -18,8 +18,12 @@ import {
 
 import { QrCode } from "@/components/qr-code";
 import { createCameraSession, setSessionStatus, type CameraSession } from "@/lib/camera-session";
-import { createSignalChannel, ICE_SERVERS, type SignalEvent } from "@/lib/signaling";
-import { supabase } from "@/integrations/supabase/client";
+import {
+  createSignalChannel,
+  ICE_SERVERS,
+  type SignalEvent,
+  type SignalStatus,
+} from "@/lib/signaling";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -40,7 +44,9 @@ export const Route = createFileRoute("/")({
   component: Viewer,
 });
 
-type Phase = "starting" | "waiting" | "connecting" | "live" | "error";
+type Phase = "starting" | "waiting" | "connecting" | "reconnecting" | "live" | "error";
+
+const MAX_ICE_RESTARTS = 4;
 
 type Shot = { id: string; url: string; at: string };
 
@@ -75,6 +81,9 @@ function Viewer() {
   const sendRef = useRef<((event: SignalEvent) => void) | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const [joinUrl, setJoinUrl] = useState("");
+  const [linkStatus, setLinkStatus] = useState<SignalStatus>("connecting");
+  const restartAttemptsRef = useRef(0);
+  const restartTimerRef = useRef<number | undefined>(undefined);
 
   const closePeer = useCallback(() => {
     pcRef.current?.close();
@@ -82,6 +91,27 @@ function Viewer() {
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
   }, []);
+
+  const requestRestart = useCallback(() => {
+    if (restartTimerRef.current) return;
+    if (restartAttemptsRef.current >= MAX_ICE_RESTARTS) {
+      closePeer();
+      setError(
+        "The video link kept dropping and couldn't be re-established. Some networks block peer-to-peer video — try both devices on the same Wi-Fi.",
+      );
+      setPhase("error");
+      return;
+    }
+    restartAttemptsRef.current += 1;
+    setPhase((current) => (current === "error" ? current : "reconnecting"));
+    // Ask the phone (the offerer) for a fresh offer with an ICE restart.
+    sendRef.current?.({ type: "restart" });
+    restartTimerRef.current = window.setTimeout(() => {
+      restartTimerRef.current = undefined;
+      const pc = pcRef.current;
+      if (pc && pc.connectionState !== "connected") requestRestart();
+    }, 6000);
+  }, [closePeer]);
 
   const ensurePeer = useCallback(() => {
     if (pcRef.current) return pcRef.current;
@@ -104,22 +134,25 @@ function Viewer() {
 
     pc.onconnectionstatechange = () => {
       const state = pc.connectionState;
-      if (state === "connected") setPhase("live");
-      if (state === "failed") {
-        setError(
-          "The direct connection couldn't be established. Some networks (corporate Wi-Fi, strict mobile carriers) block peer-to-peer video — try both devices on the same Wi-Fi.",
-        );
-        setPhase("error");
+      if (state === "connected") {
+        restartAttemptsRef.current = 0;
+        if (restartTimerRef.current) {
+          window.clearTimeout(restartTimerRef.current);
+          restartTimerRef.current = undefined;
+        }
+        setPhase("live");
       }
-      if (state === "disconnected" || state === "closed") {
-        closePeer();
+      // A dropped or failed link is usually recoverable with an ICE restart,
+      // so try that before giving up on the session.
+      if (state === "disconnected" || state === "failed") requestRestart();
+      if (state === "closed") {
         setPhase((current) => (current === "error" ? current : "waiting"));
       }
     };
 
     pcRef.current = pc;
     return pc;
-  }, [closePeer]);
+  }, [requestRestart]);
 
   // Create the pairing session and listen for the phone.
   useEffect(() => {
@@ -162,13 +195,22 @@ function Viewer() {
           }
         };
 
-        const { channel, send, ready } = createSignalChannel(created.id, (event) => {
-          void handle(event);
-        });
+        const { send, ready, close } = createSignalChannel(
+          created.id,
+          (event) => {
+            void handle(event);
+          },
+          (status) => {
+            if (cancelled) return;
+            setLinkStatus(status);
+            if (status === "failed") {
+              setError("Couldn't reach the pairing service. Check your connection and start again.");
+              setPhase("error");
+            }
+          },
+        );
         sendRef.current = send;
-        cleanupChannel = () => {
-          void supabase.removeChannel(channel);
-        };
+        cleanupChannel = close;
         await ready;
         if (cancelled) return;
         send({ type: "viewer-hello" });
@@ -185,10 +227,13 @@ function Viewer() {
       cancelled = true;
       cleanupChannel?.();
       sendRef.current = null;
+      if (restartTimerRef.current) window.clearTimeout(restartTimerRef.current);
       pcRef.current?.close();
       pcRef.current = null;
     };
   }, [closePeer, ensurePeer]);
+
+
 
   // Live readout of resolution, framerate and round-trip time.
   useEffect(() => {
@@ -350,7 +395,13 @@ function Viewer() {
             style={mirrored ? { transform: "scaleX(-1)" } : undefined}
           />
 
-          {phase !== "live" && (
+          {phase === "reconnecting" && (
+            <div className="absolute inset-x-0 top-0 flex items-center justify-center gap-2 bg-primary/15 py-1.5 font-mono text-[11px] uppercase tracking-[0.16em] text-primary">
+              <Loader2 className="size-3 animate-spin" /> reconnecting…
+            </div>
+          )}
+
+          {phase !== "live" && phase !== "reconnecting" && (
             <div className="absolute inset-0 grid place-items-center bg-background/95 p-6">
               {phase === "error" ? (
                 <div className="max-w-md text-center">
@@ -391,6 +442,12 @@ function Viewer() {
                           <Loader2 className="size-3.5 animate-spin" /> handshaking
                         </p>
                       )}
+
+                      {linkStatus === "retrying" && (
+                        <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+                          pairing link retrying…
+                        </p>
+                      )}
                     </>
                   ) : (
                     <p className="inline-flex items-center gap-2 text-sm text-muted-foreground">
@@ -408,7 +465,7 @@ function Viewer() {
             </div>
           )}
 
-          {phase === "live" && (
+          {(phase === "live" || phase === "reconnecting") && (
             <div className="absolute right-4 top-4 rounded-md bg-black/60 px-2.5 py-1 font-mono text-[11px] text-white/80">
               {readout.width}×{readout.height} · {readout.fps} fps · {readout.rtt} ms
             </div>
@@ -526,6 +583,7 @@ function StatusPill({ phase }: { phase: Phase }) {
     starting: { label: "starting", className: "bg-muted text-muted-foreground" },
     waiting: { label: "waiting for phone", className: "bg-muted text-muted-foreground" },
     connecting: { label: "connecting", className: "bg-primary/20 text-primary" },
+    reconnecting: { label: "reconnecting", className: "bg-primary/20 text-primary" },
     live: { label: "live", className: "bg-primary text-primary-foreground" },
     error: { label: "error", className: "bg-destructive text-destructive-foreground" },
   };

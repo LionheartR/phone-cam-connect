@@ -13,7 +13,6 @@ import {
 
 import { getCameraSession, setSessionStatus } from "@/lib/camera-session";
 import { createSignalChannel, ICE_SERVERS, type SignalEvent } from "@/lib/signaling";
-import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/join/$sessionId")({
   head: () => ({
@@ -64,7 +63,8 @@ function PhoneCamera() {
   const sendRef = useRef<((event: SignalEvent) => void) | null>(null);
   const videoSenderRef = useRef<RTCRtpSender | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
-  const channelRef = useRef<ReturnType<typeof createSignalChannel>["channel"] | null>(null);
+  const closeChannelRef = useRef<(() => void) | null>(null);
+  const restartingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,9 +73,15 @@ function PhoneCamera() {
         const found = await getCameraSession(sessionId);
         if (cancelled) return;
         setPhase(found ? "ready" : "expired");
-      } catch {
+      } catch (lookupError) {
         if (cancelled) return;
-        setPhase("expired");
+        // A network failure is not the same as an expired link.
+        setError(
+          lookupError instanceof Error
+            ? lookupError.message
+            : "Couldn't reach the pairing service.",
+        );
+        setPhase("error");
       }
     })();
     return () => {
@@ -136,6 +142,22 @@ function PhoneCamera() {
           setPhase("streaming");
           void setSessionStatus(sessionId, "connected");
         }
+        if (pc.connectionState === "disconnected") {
+          // Try to heal the link before surfacing an error.
+          void (async () => {
+            if (restartingRef.current) return;
+            restartingRef.current = true;
+            try {
+              const offer = await pc.createOffer({ iceRestart: true });
+              await pc.setLocalDescription(offer);
+              sendRef.current?.({ type: "offer", sdp: offer });
+            } catch {
+              /* ignore */
+            } finally {
+              restartingRef.current = false;
+            }
+          })();
+        }
         if (pc.connectionState === "failed") {
           setError(
             "Couldn't reach your computer directly. Some networks block peer-to-peer video — try putting both devices on the same Wi-Fi.",
@@ -149,6 +171,22 @@ function PhoneCamera() {
           if (pc.signalingState === "have-local-offer") await pc.setRemoteDescription(event.sdp);
           return;
         }
+
+        if (event.type === "restart") {
+          // The viewer lost the media path — renegotiate with an ICE restart.
+          if (restartingRef.current || pc.signalingState === "closed") return;
+          restartingRef.current = true;
+          try {
+            const restartOffer = await pc.createOffer({ iceRestart: true });
+            await pc.setLocalDescription(restartOffer);
+            sendRef.current?.({ type: "offer", sdp: restartOffer });
+          } catch {
+            /* the next restart request will try again */
+          } finally {
+            restartingRef.current = false;
+          }
+          return;
+        }
         if (event.type === "ice") {
           try {
             await pc.addIceCandidate(event.candidate);
@@ -158,10 +196,10 @@ function PhoneCamera() {
         }
       };
 
-      const { channel, send, ready } = createSignalChannel(sessionId, (event) => {
+      const { send, ready, close } = createSignalChannel(sessionId, (event) => {
         void handle(event);
       });
-      channelRef.current = channel;
+      closeChannelRef.current = close;
       sendRef.current = send;
       await ready;
 
@@ -237,7 +275,7 @@ function PhoneCamera() {
     return () => {
       streamRef.current?.getTracks().forEach((track) => track.stop());
       pcRef.current?.close();
-      if (channelRef.current) void supabase.removeChannel(channelRef.current);
+      closeChannelRef.current?.();
     };
   }, [sessionId]);
 

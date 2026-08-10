@@ -181,7 +181,6 @@ function PhoneCamera() {
           }
           return;
         }
-        if (event.type === "answer") return;
         if (event.type === "ice") {
           try {
             await pc.addIceCandidate(event.candidate);

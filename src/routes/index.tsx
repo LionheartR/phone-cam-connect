@@ -83,6 +83,27 @@ function Viewer() {
     if (videoRef.current) videoRef.current.srcObject = null;
   }, []);
 
+  const requestRestart = useCallback(() => {
+    if (restartTimerRef.current) return;
+    if (restartAttemptsRef.current >= MAX_ICE_RESTARTS) {
+      closePeer();
+      setError(
+        "The video link kept dropping and couldn't be re-established. Some networks block peer-to-peer video — try both devices on the same Wi-Fi.",
+      );
+      setPhase("error");
+      return;
+    }
+    restartAttemptsRef.current += 1;
+    setPhase((current) => (current === "error" ? current : "reconnecting"));
+    // Ask the phone (the offerer) for a fresh offer with an ICE restart.
+    sendRef.current?.({ type: "restart" });
+    restartTimerRef.current = window.setTimeout(() => {
+      restartTimerRef.current = undefined;
+      const pc = pcRef.current;
+      if (pc && pc.connectionState !== "connected") requestRestart();
+    }, 6000);
+  }, [closePeer]);
+
   const ensurePeer = useCallback(() => {
     if (pcRef.current) return pcRef.current;
 
@@ -104,22 +125,25 @@ function Viewer() {
 
     pc.onconnectionstatechange = () => {
       const state = pc.connectionState;
-      if (state === "connected") setPhase("live");
-      if (state === "failed") {
-        setError(
-          "The direct connection couldn't be established. Some networks (corporate Wi-Fi, strict mobile carriers) block peer-to-peer video — try both devices on the same Wi-Fi.",
-        );
-        setPhase("error");
+      if (state === "connected") {
+        restartAttemptsRef.current = 0;
+        if (restartTimerRef.current) {
+          window.clearTimeout(restartTimerRef.current);
+          restartTimerRef.current = undefined;
+        }
+        setPhase("live");
       }
-      if (state === "disconnected" || state === "closed") {
-        closePeer();
+      // A dropped or failed link is usually recoverable with an ICE restart,
+      // so try that before giving up on the session.
+      if (state === "disconnected" || state === "failed") requestRestart();
+      if (state === "closed") {
         setPhase((current) => (current === "error" ? current : "waiting"));
       }
     };
 
     pcRef.current = pc;
     return pc;
-  }, [closePeer]);
+  }, [requestRestart]);
 
   // Create the pairing session and listen for the phone.
   useEffect(() => {
@@ -162,13 +186,22 @@ function Viewer() {
           }
         };
 
-        const { channel, send, ready } = createSignalChannel(created.id, (event) => {
-          void handle(event);
-        });
+        const { send, ready, close } = createSignalChannel(
+          created.id,
+          (event) => {
+            void handle(event);
+          },
+          (status) => {
+            if (cancelled) return;
+            setLinkStatus(status);
+            if (status === "failed") {
+              setError("Couldn't reach the pairing service. Check your connection and start again.");
+              setPhase("error");
+            }
+          },
+        );
         sendRef.current = send;
-        cleanupChannel = () => {
-          void supabase.removeChannel(channel);
-        };
+        cleanupChannel = close;
         await ready;
         if (cancelled) return;
         send({ type: "viewer-hello" });
@@ -185,10 +218,13 @@ function Viewer() {
       cancelled = true;
       cleanupChannel?.();
       sendRef.current = null;
+      if (restartTimerRef.current) window.clearTimeout(restartTimerRef.current);
       pcRef.current?.close();
       pcRef.current = null;
     };
   }, [closePeer, ensurePeer]);
+
+
 
   // Live readout of resolution, framerate and round-trip time.
   useEffect(() => {

@@ -23,7 +23,6 @@ const MAX_ATTEMPTS = 6;
 export type SignalStatus = "connecting" | "open" | "retrying" | "failed";
 
 export type SignalChannelHandle = {
-  channel: RealtimeChannel;
   send: (event: SignalEvent) => void;
   ready: Promise<void>;
   close: () => void;
@@ -141,5 +140,5 @@ export function createSignalChannel(
   // `ready` is surfaced to callers; swallow the rejection when nobody awaits it.
   void ready.catch(() => undefined);
 
-  return { channel: channel as RealtimeChannel, send, ready, close };
+  return { send, ready, close };
 }
